@@ -1,0 +1,4 @@
+[
+{"Contract": "TXO", "CallPut": "買權", "ContractMonth(Week)": "202612F4", "StrikePrice": "38700", "Delta": "0.5164", "ContractSettlementDay": "20261228"},
+{"Contract": "TXO", "CallPut": "賣權", "ContractMonth(Week)": "202612F4", "StrikePrice": "38700", "Delta": "-0.4834", "ContractSettlementDay": "20261228"}
+]
