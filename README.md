@@ -21,7 +21,7 @@
 
 ## 更新
 
-到 Actions 頁執行「更新行情」，或在本機執行（Python 3.10 以上，不用安裝套件）：
+每天台北時間清晨自動更新（04:43 到 07:43 共 5 次）。也可以到 Actions 頁手動執行「更新行情」，或在本機執行（Python 3.10 以上，不用安裝套件）：
 
 ```bash
 python3 fetch_market_data.py --out data
