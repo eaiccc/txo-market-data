@@ -66,6 +66,9 @@ def number(raw: Any) -> int | float | None:
 
 def day_of(raw: str) -> date:
     try:
+        # strptime 也接受少一位的日期，例如 2026122 會變成 12 月 2 日。
+        if len(raw) != 8:
+            raise ValueError
         return datetime.strptime(raw, "%Y%m%d").date()
     except (TypeError, ValueError):
         raise SourceError(f"日期格式不明：{raw!r}") from None
@@ -113,11 +116,11 @@ def options(fetch: Fetch) -> list[Day]:
                                      "SettlementPrice", "OpenInterest", "BestBid", "BestAsk")),
         ]
 
-    return [
-        as_table(columns, Day(d.trading_date, d.as_of,
-                              [r for r in d.payload if r[8] or r[9] is not None or r[10]]))
-        for d in group_by_day(raw, convert)
-    ]
+    days = [Day(d.trading_date, d.as_of, [r for r in d.payload if r[8] or r[9] is not None or r[10]])
+            for d in group_by_day(raw, convert)]
+    if not all(d.payload for d in days):
+        raise SourceError("只有空白的行情")
+    return [as_table(columns, d) for d in days]
 
 
 def futures(fetch: Fetch) -> list[Day]:
@@ -138,7 +141,11 @@ def futures(fetch: Fetch) -> list[Day]:
 
 
 def delta(fetch: Fetch) -> list[Day]:
-    """期交所的 Delta 檔沒有日期，借用同一次抓到的 TXO 行情日期，並標示是推定。"""
+    """期交所的 Delta 檔沒有日期，借用同一次抓到的 TXO 行情日期，並標示是推定。
+
+    Delta 依前一交易日收盤計算，06:45 公布當天適用的值，14:30 起改放下一交易日的值，
+    所以只有 14:30 以前抓到的，才對得上行情那一天。見 `run` 的檢查。
+    """
     trading_day = options(fetch)[-1].trading_date
     rows = [
         [r["ContractMonth(Week)"], number(r["StrikePrice"]), lookup(TYPES, r["CallPut"]), number(r["Delta"])]
@@ -163,18 +170,24 @@ def put_call_ratio(fetch: Fetch) -> list[Day]:
 def institutional(fetch: Fetch) -> list[Day]:
     """三大法人的台指期與 TXO 買賣權部位，單位是口。"""
     base = TAIFEX + "MarketDataOfMajorInstitutionalTradersDetailsOf"
-    raw = [r for r in fetch(base + "FuturesContractsBytheDate") if r["ContractCode"] == "臺股期貨"]
-    raw += [r for r in fetch(base + "CallsAndPutsBytheDate") if r["ContractCode"] == "臺指選擇權"]
+    futures = [r for r in fetch(base + "FuturesContractsBytheDate") if r["ContractCode"] == "臺股期貨"]
+    options = [r for r in fetch(base + "CallsAndPutsBytheDate") if r["ContractCode"] == "臺指選擇權"]
+    raw = [(r, "TX") for r in futures] + [(r, "TXO_" + lookup(TYPES, r["CallPut"])) for r in options]
     columns = ["product", "investor", "traded_net", "open_interest_long",
                "open_interest_short", "open_interest_net"]
 
-    def convert(r: dict) -> list:
-        product = "TXO_" + lookup(TYPES, r["CallPut"]) if "CallPut" in r else "TX"
+    def convert(r: dict, product: str) -> list:
         return [product, lookup(INVESTORS, r["Item"]), number(r["TradingVolume(Net)"]),
                 number(r["OpenInterest(Long)"]), number(r["OpenInterest(Short)"]),
                 number(r["OpenInterest(Net)"])]
 
-    return [as_table(columns, d) for d in group_by_day(raw, convert)]
+    days = group_by_day([r | {"product": product} for r, product in raw], lambda r: convert(r, r["product"]))
+    # 期貨與選擇權是兩個檔，更新時間不同時會各缺一半，不能拿來蓋掉完整的資料。
+    complete = {(p, i) for p in ("TX", "TXO_C", "TXO_P") for i in INVESTORS.values()}
+    for d in days:
+        if len(d.payload) != len(complete) or {(r[0], r[1]) for r in d.payload} != complete:
+            raise SourceError(f"{d.trading_date} 的期貨與選擇權資料不齊全")
+    return [as_table(columns, d) for d in days]
 
 
 def fx(fetch: Fetch) -> list[Day]:
@@ -251,6 +264,29 @@ def write_if_changed(path: Path, content: Json, now: datetime) -> bool:
     return True
 
 
+def matches_quotes(path: Path, now: datetime) -> bool:
+    """Delta 能不能存成這一天。
+
+    下午起來源放的是下一交易日的值。之前就存好的日期也不改寫，因為行情還沒更新時，
+    來源可能已經換成新的 Delta。
+    """
+    if now.time() >= time(14, 0):
+        return False
+    old = read_json(path)
+    return old is None or datetime.fromisoformat(old["generated_at"]).astimezone(TAIPEI).date() == now.date()
+
+
+def published_days(folder: Path) -> tuple[dict[str, str], list[str]]:
+    """已存的日期與產生時間，以及壞掉的檔案。一個壞檔不影響其他日期。"""
+    days, broken = {}, []
+    for path in sorted(folder.glob("*.json")):
+        try:
+            days[path.stem] = read_json(path)["generated_at"]
+        except (ValueError, KeyError, TypeError):
+            broken.append(path.name)
+    return days, broken
+
+
 def reason(error: Exception) -> str:
     if isinstance(error, SourceError):
         return str(error)
@@ -261,13 +297,16 @@ def reason(error: Exception) -> str:
 
 def run(out: Path, fetch: Fetch = download, now: datetime | None = None) -> dict[str, str | None]:
     """回傳每個來源的失敗原因，成功是 None。"""
-    now = now or datetime.now(TAIPEI)
+    now = (now or datetime.now(TAIPEI)).astimezone(TAIPEI)
     fetch = cached(fetch)
     failures: dict[str, str | None] = {}
     for name, load in SOURCES.items():
         try:
             for day in load(fetch):
-                write_if_changed(out / name / f"{day.trading_date}.json", {
+                path = out / name / f"{day.trading_date}.json"
+                if name == "delta" and not matches_quotes(path, now):
+                    continue
+                write_if_changed(path, {
                     "format_version": FORMAT_VERSION, "source": name,
                     "trading_date": str(day.trading_date), "as_of": day.as_of.isoformat(),
                     "payload": day.payload,
@@ -278,7 +317,9 @@ def run(out: Path, fetch: Fetch = download, now: datetime | None = None) -> dict
 
     sources = {}
     for name in SOURCES:
-        days = {path.stem: read_json(path)["generated_at"] for path in sorted((out / name).glob("*.json"))}
+        days, broken = published_days(out / name)
+        if broken:
+            failures[name] = failures[name] or f"檔案損壞：{'、'.join(broken)}"
         sources[name] = {"days": days, "latest": max(days, default=None), "error": failures[name]}
     write_if_changed(out / "index.json", {"format_version": FORMAT_VERSION, "sources": sources}, now)
     return failures

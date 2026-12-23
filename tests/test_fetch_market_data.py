@@ -104,6 +104,49 @@ class FetchTests(unittest.TestCase):
         self.web.edits["DailyMarketReportFut"] = lambda rows: [r | {"Last": "暫停"} for r in rows]
         self.assertIn("暫停", self.run_once()["futures"])
 
+    def test_partial_institutional_data_is_not_saved(self):
+        self.run_once()
+        before = self.snapshot()
+        name = "MarketDataOfMajorInstitutionalTradersDetailsOfFuturesContractsBytheDate"
+        self.web.edits[name] = lambda rows: [r | {"Date": "20261223"} for r in rows]
+        self.assertIn("不齊全", self.run_once()["institutional"])
+        after = self.snapshot()
+        self.assertEqual({k: v for k, v in after.items() if k.startswith("institutional")},
+                         {k: v for k, v in before.items() if k.startswith("institutional")})
+
+    def test_options_without_call_put_are_rejected(self):
+        name = "MarketDataOfMajorInstitutionalTradersDetailsOfCallsAndPutsBytheDate"
+        self.web.edits[name] = lambda rows: [{k: v for k, v in r.items() if k != "CallPut"} for r in rows]
+        self.assertIn("CallPut", self.run_once()["institutional"])
+
+    def test_delta_is_only_saved_before_the_afternoon_release(self):
+        self.run_once(NOW.replace(hour=15))
+        self.assertFalse((self.out / "delta").exists())
+        self.run_once()
+        before = self.load("delta/2026-12-22.json")
+        # 隔天行情還沒更新時，新的 Delta 不能寫進舊日期。
+        self.web.edits["DailyOptionsDelta"] = lambda rows: [r | {"Delta": "0.1111"} for r in rows]
+        self.run_once(NOW + timedelta(days=1))
+        self.assertEqual(self.load("delta/2026-12-22.json"), before)
+        # 同一天早上的補充更新要採用。
+        self.run_once(NOW + timedelta(minutes=30))
+        self.assertNotEqual(self.load("delta/2026-12-22.json"), before)
+
+    def test_blank_rows_and_short_dates_are_rejected(self):
+        blank = {"Volume": "0", "SettlementPrice": "-", "OpenInterest": "-"}
+        self.web.edits["DailyMarketReportOpt"] = lambda rows: [r | blank for r in rows]
+        self.assertIn("空白", self.run_once()["options"])
+        self.web.edits["DailyMarketReportOpt"] = lambda rows: [r | {"Date": "2026122"} for r in rows]
+        self.assertIn("日期格式不明", self.run_once()["options"])
+
+    def test_broken_history_does_not_stop_the_index(self):
+        self.run_once()
+        (self.out / "fx" / "2026-01-02.json").write_text("{", "utf-8")
+        self.assertIn("損壞", self.run_once()["fx"])
+        sources = self.load("index.json")["sources"]
+        self.assertNotIn("2026-01-02", sources["fx"]["days"])
+        self.assertIsNone(sources["options"]["error"])
+
 
 if __name__ == "__main__":
     unittest.main()
