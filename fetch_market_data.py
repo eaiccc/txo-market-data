@@ -52,9 +52,9 @@ class Day:
 
 
 def number(raw: Any) -> int | float | None:
-    """「-」、「NULL」與空白是沒有資料，回傳 None。看不懂的文字視為格式改變。"""
+    """「-」、「--」、「NULL」與空白是沒有資料，回傳 None。看不懂的文字視為格式改變。"""
     text = str(raw).strip().replace(",", "").removesuffix("%")
-    if text in ("", "-", "NULL", "None"):
+    if text in ("", "-", "--", "NULL", "None"):
         return None
     try:
         value = Decimal(text)

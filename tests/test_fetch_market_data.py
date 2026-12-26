@@ -153,6 +153,12 @@ class FetchTests(unittest.TestCase):
                                      "資訊服務類指數", "航運類指數", "金融保險類指數"})
         self.assertEqual(rows["半導體類指數"], [1306.13, 27.68])
         self.assertEqual(rows["資訊服務類指數"], [296.09, -4.45])
+        # 沒有前一日收盤的指數用 "--" 表示，只有那一格留空。
+        self.web.edits["MI_INDEX"] = lambda rows: [
+            r | {"漲跌": "", "漲跌點數": "--"} if r["指數"] == "航運類指數" else r for r in rows]
+        self.assertIsNone(self.run_once()["sector_indices"])
+        rows = {r[0]: r[1:] for r in self.load("sector_indices/2026-12-24.json")["payload"]["rows"]}
+        self.assertEqual(rows["航運類指數"], [208.87, None])
         self.web.edits["MI_INDEX"] = lambda rows: [r for r in rows if r["指數"] != "半導體類指數"]
         self.assertIn("半導體類指數", self.run_once()["sector_indices"])
 
