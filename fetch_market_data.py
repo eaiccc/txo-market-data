@@ -6,7 +6,7 @@
 - 每個來源、每個交易日一個檔：<資料夾>/<來源>/<日期>.json
 - index.json 列出每個來源有哪些日期，以及這次抓取是否成功
 - 內容沒有變時不改寫檔案，所以同一天重跑結果相同
-- 來源只給最近一個交易日。漏抓的日期不會出現，也不用其他日期填補
+- 來源只給最近一個交易日或當月。漏抓的日期不會出現，也不用其他日期填補
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ from typing import Any
 FORMAT_VERSION = 1
 TAIPEI = timezone(timedelta(hours=8))
 TAIFEX = "https://openapi.taifex.com.tw/v1/"
+TWSE = "https://openapi.twse.com.tw/v1/"
 
 SESSIONS = {"一般": "day", "盤後": "night"}
 TYPES = {"買權": "C", "賣權": "P", "CALL": "C", "PUT": "P"}
@@ -74,6 +75,14 @@ def day_of(raw: str) -> date:
         raise SourceError(f"日期格式不明：{raw!r}") from None
 
 
+def roc_day_of(raw: str) -> date:
+    """證交所的民國年日期，例如 1151224 是 2026-12-24。"""
+    text = str(raw)
+    if len(text) != 7 or not text.isdecimal():
+        raise SourceError(f"日期格式不明：{raw!r}")
+    return day_of(f"{int(text[:3]) + 1911}{text[3:]}")
+
+
 def lookup(table: dict[str, str], raw: str) -> str:
     try:
         return table[raw]
@@ -86,10 +95,11 @@ def day_close(day: date) -> datetime:
     return datetime.combine(day, time(13, 45), TAIPEI)
 
 
-def group_by_day(rows: list[dict], convert: Callable[[dict], Any]) -> list[Day]:
+def group_by_day(rows: list[dict], convert: Callable[[dict], Any],
+                 day: Callable[[dict], date] = lambda row: day_of(row["Date"])) -> list[Day]:
     days: dict[date, list] = {}
     for row in rows:
-        days.setdefault(day_of(row["Date"]), []).append(convert(row))
+        days.setdefault(day(row), []).append(convert(row))
     if not days:
         raise SourceError("來源沒有任何資料")
     return [Day(day, day_close(day), converted) for day, converted in sorted(days.items())]
@@ -197,6 +207,75 @@ def fx(fetch: Fetch) -> list[Day]:
     return [Day(d.trading_date, d.as_of, d.payload[0]) for d in days]
 
 
+def taiex(fetch: Fetch) -> list[Day]:
+    """加權指數開高低收與集中市場成交值（元）。來源只給當月。"""
+    def by_day(path: str) -> dict[date, dict]:
+        return {roc_day_of(r["Date"]): r for r in fetch(TWSE + path)}
+
+    prices, trades = by_day("indicesReport/MI_5MINS_HIST"), by_day("exchangeReport/FMTQIK")
+    if not prices:
+        raise SourceError("來源沒有任何資料")
+    # 指數與成交值是兩個檔，更新時間不同時不能只存一半。
+    if prices.keys() != trades.keys():
+        raise SourceError("指數與成交值的日期不一致")
+    days = []
+    for day, r in sorted(prices.items()):
+        close = number(r["ClosingIndex"])
+        if close is None or close != number(trades[day]["TAIEX"]):
+            raise SourceError(f"{day} 的收盤指數不一致")
+        days.append(Day(day, day_close(day), {
+            "open": number(r["OpeningIndex"]), "high": number(r["HighestIndex"]),
+            "low": number(r["LowestIndex"]), "close": close,
+            "change": number(trades[day]["Change"]), "turnover": number(trades[day]["TradeValue"]),
+        }))
+    return days
+
+
+def sector_indices(fetch: Fetch) -> list[Day]:
+    """類股指數，以及不含電子或金融的加權指數。不含報酬、槓桿與反向指數。"""
+    raw = [r for r in fetch(TWSE + "exchangeReport/MI_INDEX")
+           if r["指數"].endswith("類指數") or r["指數"].startswith("未含") and "報酬" not in r["指數"]]
+
+    def convert(r: dict) -> list:
+        change = number(r["漲跌點數"])
+        if change:  # 來源把正負號放在另一欄，平盤時不一定有
+            change *= {"+": 1, "-": -1}[lookup({"+": "+", "-": "-"}, r["漲跌"])]
+        return [r["指數"], number(r["收盤指數"]), change]
+
+    days = group_by_day(raw, convert, lambda r: roc_day_of(r["日期"]))
+    for d in days:
+        closes = {name: close for name, close, _ in d.payload}
+        missing = [n for n in ("電子工業類指數", "半導體類指數", "金融保險類指數") if closes.get(n) is None]
+        if missing:
+            raise SourceError(f"{d.trading_date} 少了{'、'.join(missing)}")
+    return [as_table(["index", "close", "change"], d) for d in days]
+
+
+def large_traders(fetch: Fetch) -> list[Day]:
+    """台指期前五大與前十大交易人的未平倉量，單位是口，小台已折算成大台。
+
+    `all` 是全部交易人，`specific` 是其中的特定法人。`series` 除了月份，還有
+    `weekly`（所有週契約）與 `all`（所有契約）。
+    """
+    columns = ["series", "traders", "top5_long", "top5_short", "top10_long", "top10_short", "open_interest"]
+    # 所有契約在期交所網站的代碼是 999999，在 OpenAPI 是 999912。
+    series = {"666666": "weekly", "999912": "all", "999999": "all"}
+    raw = [r for r in fetch(TAIFEX + "OpenInterestOfLargeTradersFutures") if r["Contract"] == "TX"]
+
+    def convert(r: dict) -> list:
+        return [
+            series.get(r["SettlementMonth"], r["SettlementMonth"]),
+            lookup({"0": "all", "1": "specific"}, r["TypeOfTraders"]),
+            *(number(r[k]) for k in ("Top5Buy", "Top5Sell", "Top10Buy", "Top10Sell", "OIOfMarket")),
+        ]
+
+    days = group_by_day(raw, convert)
+    for d in days:
+        if not {("all", "all"), ("all", "specific")} <= {(r[0], r[1]) for r in d.payload}:
+            raise SourceError(f"{d.trading_date} 少了所有契約的合計")
+    return [as_table(columns, d) for d in days]
+
+
 SOURCES: dict[str, Callable[[Fetch], list[Day]]] = {
     "options": options,
     "futures": futures,
@@ -204,6 +283,9 @@ SOURCES: dict[str, Callable[[Fetch], list[Day]]] = {
     "put_call_ratio": put_call_ratio,
     "institutional": institutional,
     "fx": fx,
+    "taiex": taiex,
+    "sector_indices": sector_indices,
+    "large_traders": large_traders,
 }
 
 

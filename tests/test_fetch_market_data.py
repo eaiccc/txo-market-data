@@ -132,6 +132,45 @@ class FetchTests(unittest.TestCase):
         self.run_once(NOW + timedelta(minutes=30))
         self.assertNotEqual(self.load("delta/2026-12-22.json"), before)
 
+    def test_taiex_combines_prices_and_turnover(self):
+        self.run_once()
+        self.assertEqual(self.load("taiex/2026-12-24.json")["payload"], {
+            "open": 37460.48, "high": 38215.63, "low": 37460.48, "close": 38040.02,
+            "change": 768.89, "turnover": 588294518817})
+        self.assertEqual(self.load("taiex/2026-12-23.json")["payload"]["change"], -1396.36)
+
+    def test_taiex_is_not_saved_when_the_two_files_disagree(self):
+        self.web.edits["FMTQIK"] = lambda rows: rows[:-1]
+        self.assertIn("日期不一致", self.run_once()["taiex"])
+        self.web.edits["FMTQIK"] = lambda rows: [r | {"TAIEX": "1"} for r in rows]
+        self.assertIn("收盤指數不一致", self.run_once()["taiex"])
+        self.assertFalse((self.out / "taiex").exists())
+
+    def test_sector_changes_are_signed_and_derived_indices_are_dropped(self):
+        self.run_once()
+        rows = {r[0]: r[1:] for r in self.load("sector_indices/2026-12-24.json")["payload"]["rows"]}
+        self.assertEqual(set(rows), {"未含電子指數", "電子工業類指數", "半導體類指數",
+                                     "資訊服務類指數", "航運類指數", "金融保險類指數"})
+        self.assertEqual(rows["半導體類指數"], [1306.13, 27.68])
+        self.assertEqual(rows["資訊服務類指數"], [296.09, -4.45])
+        self.web.edits["MI_INDEX"] = lambda rows: [r for r in rows if r["指數"] != "半導體類指數"]
+        self.assertIn("半導體類指數", self.run_once()["sector_indices"])
+
+    def test_large_traders_keep_only_taiex_futures(self):
+        self.run_once()
+        table = self.load("large_traders/2026-12-24.json")["payload"]
+        rows = {(r[0], r[1]): r[2:] for r in table["rows"]}
+        self.assertEqual({k[0] for k in rows}, {"202701", "weekly", "all"})
+        self.assertEqual(rows["all", "specific"], [91856, 63348, 100116, 87648, 128715])
+        self.web.edits["OpenInterestOfLargeTradersFutures"] = lambda rows: [
+            r for r in rows if r["SettlementMonth"] != "999912"]
+        self.assertIn("合計", self.run_once()["large_traders"])
+
+    def test_bad_roc_dates_are_rejected(self):
+        for bad in ("20261224", "115122", "1151332"):
+            self.web.edits["MI_INDEX"] = lambda rows, bad=bad: [r | {"日期": bad} for r in rows]
+            self.assertIn("日期格式不明", self.run_once()["sector_indices"])
+
     def test_blank_rows_and_short_dates_are_rejected(self):
         blank = {"Volume": "0", "SettlementPrice": "-", "OpenInterest": "-"}
         self.web.edits["DailyMarketReportOpt"] = lambda rows: [r | blank for r in rows]

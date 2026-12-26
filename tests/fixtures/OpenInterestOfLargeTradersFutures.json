@@ -1,0 +1,12 @@
+[
+{"Date": "20261224", "Contract": "BRF", "ContractName": "布蘭特原油期貨", "SettlementMonth": "202702", "TypeOfTraders": "0", "Top5Buy": "20", "Top5Sell": "20", "Top10Buy": "20", "Top10Sell": "20", "OIOfMarket": "20"},
+{"Date": "20261224", "Contract": "BRF", "ContractName": "布蘭特原油期貨", "SettlementMonth": "202702", "TypeOfTraders": "1", "Top5Buy": "0", "Top5Sell": "0", "Top10Buy": "0", "Top10Sell": "0", "OIOfMarket": "20"},
+{"Date": "20261224", "Contract": "BRF", "ContractName": "布蘭特原油期貨", "SettlementMonth": "999912", "TypeOfTraders": "0", "Top5Buy": "28", "Top5Sell": "27", "Top10Buy": "28", "Top10Sell": "28", "OIOfMarket": "28"},
+{"Date": "20261224", "Contract": "BRF", "ContractName": "布蘭特原油期貨", "SettlementMonth": "999912", "TypeOfTraders": "1", "Top5Buy": "0", "Top5Sell": "0", "Top10Buy": "0", "Top10Sell": "0", "OIOfMarket": "28"},
+{"Date": "20261224", "Contract": "TX", "ContractName": "臺股期貨(TX+MTX/4)", "SettlementMonth": "202701", "TypeOfTraders": "0", "Top5Buy": "91856", "Top5Sell": "62971", "Top10Buy": "101932", "Top10Sell": "87050", "OIOfMarket": "126451"},
+{"Date": "20261224", "Contract": "TX", "ContractName": "臺股期貨(TX+MTX/4)", "SettlementMonth": "666666", "TypeOfTraders": "0", "Top5Buy": "7", "Top5Sell": "8", "Top10Buy": "8", "Top10Sell": "8", "OIOfMarket": "8"},
+{"Date": "20261224", "Contract": "TX", "ContractName": "臺股期貨(TX+MTX/4)", "SettlementMonth": "666666", "TypeOfTraders": "1", "Top5Buy": "2", "Top5Sell": "0", "Top10Buy": "2", "Top10Sell": "0", "OIOfMarket": "8"},
+{"Date": "20261224", "Contract": "TX", "ContractName": "臺股期貨(TX+MTX/4)", "SettlementMonth": "202701", "TypeOfTraders": "1", "Top5Buy": "91856", "Top5Sell": "62971", "Top10Buy": "100057", "Top10Sell": "87050", "OIOfMarket": "126451"},
+{"Date": "20261224", "Contract": "TX", "ContractName": "臺股期貨(TX+MTX/4)", "SettlementMonth": "999912", "TypeOfTraders": "0", "Top5Buy": "91856", "Top5Sell": "63348", "Top10Buy": "101991", "Top10Sell": "87648", "OIOfMarket": "128715"},
+{"Date": "20261224", "Contract": "TX", "ContractName": "臺股期貨(TX+MTX/4)", "SettlementMonth": "999912", "TypeOfTraders": "1", "Top5Buy": "91856", "Top5Sell": "63348", "Top10Buy": "100116", "Top10Sell": "87648", "OIOfMarket": "128715"}
+]
